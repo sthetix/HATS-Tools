@@ -73,21 +73,7 @@ void ShowFtpMenu() {
 
 void ShowMtpMenu() {
 #ifdef ENABLE_LIBHAZE
-    ui::PopupList::Items items;
-    items.emplace_back("MTP Install"_i18n);
-    items.emplace_back("MTP Options"_i18n);
-
-    App::Push<ui::PopupList>("MTP"_i18n, items, [](auto op_index){
-        if (!op_index) {
-            return;
-        }
-
-        if (*op_index == 0) {
-            App::Push<ui::menu::mtp::Menu>(MenuFlag_None);
-        } else {
-            App::DisplayMtpOptions(false);
-        }
-    });
+    App::Push<ui::menu::mtp::Menu>(MenuFlag_None);
 #else
     App::Notify("MTP support is disabled in this build"_i18n);
 #endif

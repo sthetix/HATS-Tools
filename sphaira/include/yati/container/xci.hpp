@@ -63,6 +63,7 @@ struct Xci final : Base {
     Result GetRoot(Root& out);
 
 private:
+    Result GetRootHfs0(Hfs0& out, s64& out_offset);
     Result Hfs0GetPartition(source::Base* source, s64 off, Hfs0& out);
     Result ReadPartitionFromHfs0(source::Base* source, const Hfs0& root, u32 index, Partition& out);
 };

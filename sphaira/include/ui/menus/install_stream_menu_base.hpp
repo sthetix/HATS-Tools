@@ -3,6 +3,9 @@
 #include "ui/menus/menu_base.hpp"
 #include "yati/source/stream.hpp"
 
+#include <atomic>
+#include <cstddef>
+
 namespace sphaira::ui::menu::stream {
 
 enum class State {
@@ -28,14 +31,28 @@ struct Stream final : yati::source::Stream {
     Result ReadChunk(void* buf, s64 size, u64* bytes_read) override;
     bool Push(const void* buf, s64 size);
     void Disable();
+
+    // the installer no longer needs data from this stream, make any pending
+    // (and future) Push() return immediately instead of blocking.
+    void SetInstallFinished();
+
     auto& GetPath() const { return m_path; }
 
 private:
+    // waits on the condvar until signalled or the short timeout expires.
+    // m_mutex must be held; a timeout is not an error, the caller re-checks.
+    void Wait(CondVar* cv);
+
     fs::FsPath m_path{};
     std::stop_token m_token{};
     std::vector<u8> m_buffer{};
+    size_t m_capacity{};
+    size_t m_read_pos{};
+    size_t m_write_pos{};
+    size_t m_size{};
     CondVar m_can_read{};
     CondVar m_can_write{};
+    std::atomic_bool m_install_done{};
 
 public:
     Mutex m_mutex{};

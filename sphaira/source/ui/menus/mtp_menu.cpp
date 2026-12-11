@@ -21,6 +21,10 @@ Menu::Menu(u32 flags) : stream::Menu{"MTP Install"_i18n, flags} {
         [this](const void *buf, size_t size){ return OnInstallWrite(buf, size); },
         [this](){ return OnInstallClose(); }
     );
+
+    SetAction(Button::Y, Action{"MTP Options"_i18n, [](){
+        App::DisplayMtpOptions(false);
+    }});
 }
 
 Menu::~Menu() {

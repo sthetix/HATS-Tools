@@ -5,6 +5,7 @@
 #include "log.hpp"
 #include "ui/nvg_util.hpp"
 #include "i18n.hpp"
+#include <algorithm>
 #include <cstring>
 
 namespace sphaira::ui::menu::stream {
@@ -16,7 +17,9 @@ enum class InstallState {
     Finished,
 };
 
-constexpr u64 MAX_BUFFER_SIZE = 1024ULL*1024ULL*1ULL;
+constexpr u64 MAX_BUFFER_SIZE_APP = 1024ULL * 1024ULL * 16ULL;
+constexpr u64 MAX_BUFFER_SIZE_APPLET = 1024ULL * 1024ULL * 4ULL;
+constexpr u64 WAIT_TIMEOUT = 1e+8; // 100ms.
 std::atomic<InstallState> INSTALL_STATE{InstallState::None};
 
 } // namespace
@@ -25,11 +28,17 @@ Stream::Stream(const fs::FsPath& path, std::stop_token token) {
     m_path = path;
     m_token = token;
     m_active = true;
-    m_buffer.reserve(MAX_BUFFER_SIZE);
+    m_capacity = App::IsApplication() ? MAX_BUFFER_SIZE_APP : MAX_BUFFER_SIZE_APPLET;
+    m_buffer.resize(m_capacity);
 
     mutexInit(&m_mutex);
     condvarInit(&m_can_read);
     condvarInit(&m_can_write);
+}
+
+void Stream::Wait(CondVar* cv) {
+    // a timeout is expected and not an error, the caller loops and re-checks.
+    condvarWaitTimeout(cv, std::addressof(m_mutex), WAIT_TIMEOUT);
 }
 
 Result Stream::ReadChunk(void* _buf, s64 size, u64* bytes_read) {
@@ -43,18 +52,26 @@ Result Stream::ReadChunk(void* _buf, s64 size, u64* bytes_read) {
 
     while (!m_token.stop_requested()) {
         SCOPED_MUTEX(&m_mutex);
-        if (m_active && m_buffer.empty()) {
-            R_TRY(condvarWait(std::addressof(m_can_read), std::addressof(m_mutex)));
+
+        if (!m_size) {
+            if (!m_active) {
+                break;
+            }
+
+            Wait(std::addressof(m_can_read));
+            continue;
         }
 
-        if ((!m_active && m_buffer.empty()) || m_token.stop_requested()) {
-            break;
+        const auto rsize = std::min<size_t>(static_cast<size_t>(size), m_size);
+        const auto first = std::min<size_t>(rsize, m_capacity - m_read_pos);
+        std::memcpy(buf, m_buffer.data() + m_read_pos, first);
+        if (rsize > first) {
+            std::memcpy(buf + first, m_buffer.data(), rsize - first);
         }
 
-        const auto rsize = std::min<s64>(size, m_buffer.size());
-        std::memcpy(buf, m_buffer.data(), rsize);
-        m_buffer.erase(m_buffer.begin(), m_buffer.begin() + rsize);
-        condvarWakeOne(&m_can_write);
+        m_read_pos = (m_read_pos + rsize) % m_capacity;
+        m_size -= rsize;
+        condvarWakeAll(std::addressof(m_can_write));
 
         size -= rsize;
         buf += rsize;
@@ -63,6 +80,12 @@ Result Stream::ReadChunk(void* _buf, s64 size, u64* bytes_read) {
         if (!size) {
             R_SUCCEED();
         }
+    }
+
+    // a short read is still a success, yati treats zero bytes read as a
+    // cancelled transfer.
+    if (*bytes_read) {
+        R_SUCCEED();
     }
 
     log_write("[Stream::ReadChunk] failed to read\n");
@@ -81,14 +104,13 @@ bool Stream::Push(const void* _buf, s64 size) {
     );
 
     while (!m_token.stop_requested()) {
-        if (INSTALL_STATE == InstallState::Finished) {
-            log_write("[Stream::Push] install has finished\n");
-            return true;
-        }
-
         SCOPED_MUTEX(&m_mutex);
-        if (m_active && m_buffer.size() >= MAX_BUFFER_SIZE) {
-            R_TRY(condvarWait(std::addressof(m_can_write), std::addressof(m_mutex)));
+
+        // the installer already finished (or gave up) reading this file, the
+        // remaining data is not needed, pretend it was consumed so that the
+        // transport can drain cleanly and move on to the next file.
+        if (m_install_done) {
+            return true;
         }
 
         if (!m_active) {
@@ -96,12 +118,21 @@ bool Stream::Push(const void* _buf, s64 size) {
             break;
         }
 
-        const auto wsize = std::min<s64>(size, MAX_BUFFER_SIZE - m_buffer.size());
-        const auto offset = m_buffer.size();
-        m_buffer.resize(offset + wsize);
+        if (m_size >= m_capacity) {
+            Wait(std::addressof(m_can_write));
+            continue;
+        }
 
-        std::memcpy(m_buffer.data() + offset, buf, wsize);
-        condvarWakeOne(&m_can_read);
+        const auto wsize = std::min<size_t>(static_cast<size_t>(size), m_capacity - m_size);
+        const auto first = std::min<size_t>(wsize, m_capacity - m_write_pos);
+        std::memcpy(m_buffer.data() + m_write_pos, buf, first);
+        if (wsize > first) {
+            std::memcpy(m_buffer.data(), buf + first, wsize - first);
+        }
+
+        m_write_pos = (m_write_pos + wsize) % m_capacity;
+        m_size += wsize;
+        condvarWakeAll(std::addressof(m_can_read));
 
         size -= wsize;
         buf += wsize;
@@ -119,8 +150,19 @@ void Stream::Disable() {
 
     SCOPED_MUTEX(&m_mutex);
     m_active = false;
-    condvarWakeOne(&m_can_read);
-    condvarWakeOne(&m_can_write);
+    condvarWakeAll(std::addressof(m_can_read));
+    condvarWakeAll(std::addressof(m_can_write));
+}
+
+void Stream::SetInstallFinished() {
+    SCOPED_MUTEX(&m_mutex);
+    m_install_done = true;
+    m_active = false;
+    m_size = 0;
+    m_read_pos = 0;
+    m_write_pos = 0;
+    condvarWakeAll(std::addressof(m_can_read));
+    condvarWakeAll(std::addressof(m_can_write));
 }
 
 Menu::Menu(const std::string& title, u32 flags) : MenuBase{title, flags} {
@@ -144,6 +186,7 @@ Menu::~Menu() {
 
     if (m_source) {
         m_source->Disable();
+        m_source->SetInstallFinished();
     }
 
     App::SetAutoSleepDisabled(false);
@@ -158,6 +201,8 @@ void Menu::Update(Controller* controller, TouchInfo* touch) {
         m_state = State::Progress;
         App::Push<ui::ProgressBox>(0, "Installing "_i18n, m_source->GetPath(), [this](auto pbox) -> Result {
             INSTALL_STATE = InstallState::Progress;
+            ON_SCOPE_EXIT(m_source->SetInstallFinished());
+
             const auto rc = yati::InstallFromSource(pbox, m_source.get(), m_source->GetPath());
             INSTALL_STATE = InstallState::Finished;
 

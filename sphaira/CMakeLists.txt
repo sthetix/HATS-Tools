@@ -180,9 +180,20 @@ add_executable(hats-tools
     source/yati/nx/nxdumptool/save.c
 )
 
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles("
+#include <switch.h>
+int main() {
+    DebugEventInfo info{};
+    (void)info;
+    return 0;
+}
+" LIBNX_HAS_DEBUG_EVENT_INFO)
+
 target_compile_definitions(hats-tools PRIVATE
     -DAPP_VERSION="${sphaira_VERSION}"
     -DAPP_DISPLAY_VERSION="${sphaira_DISPLAY_VERSION}"
+    -DLIBNX_HAS_DEBUG_EVENT_INFO=$<BOOL:${LIBNX_HAS_DEBUG_EVENT_INFO}>
     -DCURL_NO_OLDIES=1
     -DDEV_BUILD=$<BOOL:${DEV_BUILD}>
     -DZSTD_STATIC_LINKING_ONLY=1
@@ -411,13 +422,13 @@ endif()
 
 if (ENABLE_LIBHAZE)
     FetchContent_Declare(libhaze
-        GIT_REPOSITORY https://github.com/ITotalJustice/libhaze.git
-        GIT_TAG 81154c1
+        GIT_REPOSITORY https://github.com/R-YaTian/libhaze.git
+        GIT_TAG fb2eb7846739954dbe57f1d2eb49d960262f933c
     )
 
     FetchContent_MakeAvailable(libhaze)
     target_compile_definitions(hats-tools PRIVATE ENABLE_LIBHAZE)
-    target_link_libraries(hats-tools PRIVATE libhaze)
+    target_link_libraries(hats-tools PRIVATE haze)
 
     target_sources(hats-tools PRIVATE
         source/haze_helper.cpp

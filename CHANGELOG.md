@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.8.0 - MTP and XCI improvements
+
+- Updated the MTP stack to the newer libhaze fork with a 4 MB USB buffer and no 2 KB slow mode.
+- Reworked the MTP install stream with a 4 MB applet / 16 MB application ring buffer.
+- Short reads no longer abort as cancelled transfers, and the transport stops blocking after an install finishes.
+- XCI installs now read only the secure partition, skip large update partitions in chunks, and validate HFS0 metadata.
+- MTP starts immediately when opened from Network Tools; MTP options are available with the Y button.
+- RSA header and NPDM verification are now skipped by default, matching USB and gamecard installs.
+- DebugEventInfo support is detected at configure time, so the project builds with both older and latest devkitA64 images.
+
 ## Fix: `hekate_ipl.ini` hilang saat mode "Replace Atmosphere+Bootloader" / "Replace Atmosphere+Bootloader+Switch"
 
 ### Masalah
