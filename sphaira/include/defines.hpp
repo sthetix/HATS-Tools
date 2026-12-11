@@ -675,6 +675,9 @@ enum class SphairaResult : Result {
     NszTooManyBlocks,
     // set when nca finished but not all blocks were handled.
     NszMissingBlocks,
+
+    // set when a wrapped save archive has entries outside the backup folder.
+    SaveInvalidArchiveLayout,
 };
 
 #define MAKE_SPHAIRA_RESULT_ENUM(x) Result_##x =  MAKERESULT(Module_Sphaira, (Result)SphairaResult::x)
@@ -821,6 +824,7 @@ enum : Result {
     MAKE_SPHAIRA_RESULT_ENUM(NszFailedCompressStream2),
     MAKE_SPHAIRA_RESULT_ENUM(NszTooManyBlocks),
     MAKE_SPHAIRA_RESULT_ENUM(NszMissingBlocks),
+    MAKE_SPHAIRA_RESULT_ENUM(SaveInvalidArchiveLayout),
 };
 
 #undef MAKE_SPHAIRA_RESULT_ENUM

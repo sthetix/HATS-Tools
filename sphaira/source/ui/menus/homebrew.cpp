@@ -116,14 +116,12 @@ void Menu::Draw(NVGcontext* vg, Theme* theme) {
         // lazy load image
         if (image_load_count < image_load_max) {
             if (!e.image && e.icon_size && e.icon_offset) {
-                // NOTE: it seems that images can be any size. SuperTux uses a 1024x1024
-                // ~300Kb image, which takes a few frames to completely load.
-                // really, switch-tools should handle this by resizing the image before
-                // adding it to the nro, as well as validate its a valid jpeg.
                 const auto icon = nro_get_icon(e.path, e.icon_size, e.icon_offset);
                 TimeStamp ts;
                 if (!icon.empty()) {
-                    const auto image = ImageLoadFromMemory(icon, ImageFlag_JPEG);
+                    // limits the decoded size and downscales to 256x256, so a broken or
+                    // oversized icon cannot stall the frame or exhaust memory.
+                    const auto image = ImageLoadIcon(icon);
                     if (!image.data.empty()) {
                         e.image = nvgCreateImageRGBA(vg, image.w, image.h, 0, image.data.data());
                         log_write("\t[image load] time taken: %.2fs %zums\n", ts.GetSecondsD(), ts.GetMs());

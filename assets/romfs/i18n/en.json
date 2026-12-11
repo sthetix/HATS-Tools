@@ -1001,5 +1001,7 @@
   "No cheats found": "No cheats found",
   "Cheats Not Found": "Cheats Not Found",
   "No cheats selected!": "No cheats selected!",
-  "Downloaded cheats for ": "Downloaded cheats for "
+  "Downloaded cheats for ": "Downloaded cheats for ",
+  "Failed to delete one or more files": "Failed to delete one or more files",
+  "Path: ": "Path: "
 }
