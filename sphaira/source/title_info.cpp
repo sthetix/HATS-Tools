@@ -2,6 +2,7 @@
 #include "defines.hpp"
 #include "ui/types.hpp"
 #include "log.hpp"
+#include "nacp_compat.hpp"
 
 #include "yati/nx/ns.hpp"
 #include "yati/nx/nca.hpp"
@@ -171,7 +172,7 @@ bool ExtractValidLanguageEntry(u64 source_title_id, NacpStruct& nacp, NacpLangua
         log_write("[TITLE] selected language entry invalid for %016lx, trying fallbacks\n", source_title_id);
     }
 
-    for (const auto& entry : nacp.lang) {
+    for (const auto& entry : NacpLanguageEntries(nacp)) {
         if (&entry == lang) {
             continue;
         }
