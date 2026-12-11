@@ -743,6 +743,11 @@ void FirmwareMenu::FetchFuses() {
             // Build the fuse map
             m_fuse_map.clear();
             for (const auto& entry : fuse_entries) {
+                // A null fuse count (firmware published before Switchbrew lists it)
+                // parses as 0. Leave it out so it stays "unknown" instead of 0.
+                if (entry.fuses_production == 0) {
+                    continue;
+                }
                 m_fuse_map[entry.version] = static_cast<int>(entry.fuses_production);
             }
 
