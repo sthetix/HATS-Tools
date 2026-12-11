@@ -38,3 +38,7 @@ build_patreon.sh
 
 # Local engineering notes
 cheat-detection.md
+
+# Local release artifacts
+build-release*.log
+assets/embed/icons/old/

@@ -23,11 +23,14 @@
 #include "i18n.hpp"
 #include "threaded_file_transfer.hpp"
 #include "utils/utils.hpp"
+#include "yati/nx/ns.hpp"
 
 #include "stb_image.h"
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
+#include <cctype>
 #include <yyjson.h>
 
 namespace sphaira::ui::menu::hats {
@@ -35,6 +38,13 @@ namespace {
 
 constexpr s64 WIPE_COUNTDOWN_MIN_SECONDS = 5;
 constexpr s64 WIPE_COUNTDOWN_MAX_SECONDS = 60;
+constexpr Vec4 SYSMMC_TOOLS_BOX{(SCREEN_WIDTH - 600.f) / 2.f, (SCREEN_HEIGHT - 345.f) / 2.f, 600.f, 345.f};
+
+auto GetSysmmcToolsTile(bool wipe) -> Vec4 {
+    const auto x = SYSMMC_TOOLS_BOX.x + SYSMMC_TOOLS_BOX.w / 2.f + (wipe ? 135.f : -135.f);
+    return {x - 70.f, SYSMMC_TOOLS_BOX.y + 75.f, 140.f, 140.f};
+}
+
 constexpr u64 TOOLS_UPDATE_RETRY_DELAY_NS[] = {
     10'000'000'000ULL,
     30'000'000'000ULL,
@@ -75,6 +85,303 @@ auto IsRunningEmummc(bool* out) -> Result {
     }
 
     return rc;
+}
+
+constexpr Result CLEAN_MMC_BLOCKED = MAKERESULT(Module_Libnx, LibnxError_BadInput);
+
+struct CleanMmcPlan {
+    bool emummc{};
+    std::string nintendo_path;
+    std::vector<u64> applications;
+    std::vector<FsSaveDataInfo> saves;
+    std::vector<std::string> identity;
+};
+
+auto CleanId(u64 id) -> std::string {
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(id));
+    return text;
+}
+
+bool IsCleanUserApplication(u64 id) {
+    return (id >= 0x0100000000010000ULL && id < 0x0200000000000000ULL) ||
+        (id >> 56) == 0x05;
+}
+
+auto VerifyCleanMmc(bool expected_emummc, std::string& nintendo_path) -> Result {
+    bool emummc{};
+    R_TRY(IsRunningEmummc(&emummc));
+    R_UNLESS(emummc == expected_emummc, CLEAN_MMC_BLOCKED);
+    if (!emummc) {
+        nintendo_path = "nintendo";
+        return 0;
+    }
+
+    // Query the running secure monitor, not an INI which may have changed since boot.
+    alignas(0x1000) AmsEmummcPaths paths{};
+    SecmonArgs args{};
+    args.X[0] = 0xF0000404;
+    args.X[2] = reinterpret_cast<u64>(&paths);
+    svcCallSecureMonitor(&args);
+    R_UNLESS(args.X[0] == 0, CLEAN_MMC_BLOCKED);
+    R_UNLESS(static_cast<u32>(args.X[1]) == 0x30534645 &&
+        ((args.X[1] >> 32) == 1 || (args.X[1] >> 32) == 2), CLEAN_MMC_BLOCKED);
+    R_UNLESS(std::memchr(paths.nintendo, 0, sizeof(paths.nintendo)), CLEAN_MMC_BLOCKED);
+
+    nintendo_path = paths.nintendo;
+    if (nintendo_path.empty()) {
+        // Match Atmosphere's default when no explicit Nintendo path was configured.
+        char fallback[48];
+        std::snprintf(fallback, sizeof(fallback), "emummc/Nintendo_%04x", static_cast<u32>(args.X[2]));
+        nintendo_path = fallback;
+    }
+    if (nintendo_path.starts_with('/')) {
+        nintendo_path.erase(0, 1);
+    }
+    std::transform(nintendo_path.begin(), nintendo_path.end(), nintendo_path.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    // Restrict cleaning to a redirected Nintendo directory inside emuMMC.
+    R_UNLESS(nintendo_path.starts_with("emummc/") && nintendo_path.size() > 7 &&
+        !nintendo_path.ends_with('/') &&
+        nintendo_path.find("//") == std::string::npos &&
+        nintendo_path.find('\\') == std::string::npos &&
+        nintendo_path.find(':') == std::string::npos, CLEAN_MMC_BLOCKED);
+    for (size_t start = 0; start < nintendo_path.size();) {
+        const auto end = nintendo_path.find('/', start);
+        const auto part = nintendo_path.substr(start, end - start);
+        R_UNLESS(part != "." && part != "..", CLEAN_MMC_BLOCKED);
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    return 0;
+}
+
+auto ScanCleanMmc(ProgressBox* pbox, CleanMmcPlan& plan, bool emummc) -> Result {
+    plan = {};
+    plan.emummc = emummc;
+    R_TRY(VerifyCleanMmc(emummc, plan.nintendo_path));
+    R_TRY(nsInitialize());
+    ON_SCOPE_EXIT(nsExit());
+    pbox->NewTransfer("Scanning installed games...");
+    NsApplicationRecord records[64];
+    for (s32 offset = 0;;) {
+        R_TRY(pbox->ShouldExitResult());
+        s32 count{};
+        R_TRY(nsListApplicationRecord(records, 64, offset, &count));
+        R_UNLESS(count >= 0 && count <= 64, CLEAN_MMC_BLOCKED);
+        if (!count) {
+            break;
+        }
+        for (s32 i = 0; i < count; i++) {
+            const auto id = records[i].application_id;
+            if (!IsCleanUserApplication(id) ||
+                std::find(plan.applications.begin(), plan.applications.end(), id) != plan.applications.end()) {
+                continue;
+            }
+            plan.applications.push_back(id);
+            bool installed{};
+            R_TRY(nsIsAnyApplicationEntityInstalled(id, &installed));
+            plan.identity.push_back("app:" + CleanId(id) + ":" + std::to_string(installed));
+            s32 meta_count{};
+            const auto meta_rc = nsCountApplicationContentMeta(id, &meta_count);
+            if (meta_rc == 0x410 && !installed) { // NS not found, also handled by the forwarder installer.
+                meta_count = 0;
+            } else {
+                R_TRY(meta_rc);
+            }
+            R_UNLESS(meta_count >= 0, CLEAN_MMC_BLOCKED);
+            std::vector<NsApplicationContentMetaStatus> metas(meta_count);
+            s32 read{};
+            if (meta_count) {
+                R_TRY(nsListApplicationContentMetaStatus(id, 0, metas.data(), meta_count, &read));
+                R_UNLESS(read == meta_count, CLEAN_MMC_BLOCKED);
+            }
+            for (const auto& meta : metas) {
+                R_UNLESS(meta.meta_type == NcmContentMetaType_Application ||
+                    meta.meta_type == NcmContentMetaType_Patch ||
+                    meta.meta_type == NcmContentMetaType_AddOnContent ||
+                    meta.meta_type == NcmContentMetaType_DataPatch ||
+                    meta.meta_type == NcmContentMetaType_Delta, CLEAN_MMC_BLOCKED);
+                R_UNLESS(meta.storageID == NcmStorageId_BuiltInUser ||
+                    meta.storageID == NcmStorageId_SdCard || meta.storageID == NcmStorageId_GameCard ||
+                    meta.storageID == NcmStorageId_None, CLEAN_MMC_BLOCKED);
+                plan.identity.push_back("meta:" + CleanId(id) + ":" + CleanId(meta.application_id) +
+                    ":" + std::to_string(meta.meta_type) + ":" + std::to_string(meta.storageID) +
+                    ":" + std::to_string(meta.version));
+            }
+        }
+        offset += count;
+    }
+
+    pbox->NewTransfer("Scanning saves for all users...");
+    FsSaveDataInfoReader reader{};
+    R_TRY(fsOpenSaveDataInfoReader(&reader, FsSaveDataSpaceId_User));
+    ON_SCOPE_EXIT(fsSaveDataInfoReaderClose(&reader));
+    FsSaveDataInfo saves[64];
+    for (;;) {
+        R_TRY(pbox->ShouldExitResult());
+        s64 count{};
+        R_TRY(fsSaveDataInfoReaderRead(&reader, saves, 64, &count));
+        R_UNLESS(count >= 0 && count <= 64, CLEAN_MMC_BLOCKED);
+        if (!count) {
+            break;
+        }
+        for (s64 i = 0; i < count; i++) {
+            const auto& save = saves[i];
+            if (save.save_data_type != FsSaveDataType_Account && save.save_data_type != FsSaveDataType_Device) {
+                continue;
+            }
+            if (!IsCleanUserApplication(save.application_id) || save.system_save_data_id) {
+                continue;
+            }
+            R_UNLESS(save.save_data_space_id == FsSaveDataSpaceId_User && save.save_data_id,
+                CLEAN_MMC_BLOCKED);
+            plan.saves.push_back(save);
+            const auto identity = CleanId(save.save_data_id) + ":" + CleanId(save.application_id) +
+                ":" + CleanId(save.uid.uid[0]) + CleanId(save.uid.uid[1]) +
+                ":" + std::to_string(save.save_data_type) + ":" + std::to_string(save.save_data_space_id) +
+                ":" + std::to_string(save.save_data_rank) + ":" + std::to_string(save.save_data_index);
+            plan.identity.push_back("save:" + identity);
+        }
+    }
+    std::sort(plan.identity.begin(), plan.identity.end());
+    std::string path;
+    R_TRY(VerifyCleanMmc(plan.emummc, path));
+    R_UNLESS(path == plan.nintendo_path, CLEAN_MMC_BLOCKED);
+    return 0;
+}
+
+void RunCleanMmc(const std::shared_ptr<CleanMmcPlan>& plan) {
+    const std::string title = plan->emummc ? "Clean emuMMC" : "Clean sysMMC";
+    App::Push<ProgressBox>(0, title, "Verifying targets...",
+        [plan, title](auto pbox) -> Result {
+            CleanMmcPlan current;
+            R_TRY(ScanCleanMmc(pbox, current, plan->emummc));
+            R_UNLESS(current.nintendo_path == plan->nintendo_path && current.identity == plan->identity,
+                CLEAN_MMC_BLOCKED);
+            R_TRY(ns::Initialize());
+            ON_SCOPE_EXIT(ns::Exit());
+            size_t succeeded{}, failed{}, completed{};
+            const auto total = plan->saves.size() + plan->applications.size();
+            auto log_result = [&title](const std::string& line) {
+                log_write("[%s] %s\n", title.c_str(), line.c_str());
+            };
+            auto record = [&](const std::string& target, Result rc) {
+                if (R_SUCCEEDED(rc)) {
+                    succeeded++;
+                } else {
+                    failed++;
+                }
+                log_result(target + (R_SUCCEEDED(rc) ? " OK" : " FAILED 0x" + CleanId(rc)));
+                pbox->UpdateTransfer(++completed, total);
+            };
+            auto verify = [&]() -> Result {
+                std::string path;
+                R_TRY(VerifyCleanMmc(plan->emummc, path));
+                R_UNLESS(path == plan->nintendo_path, CLEAN_MMC_BLOCKED);
+                return 0;
+            };
+            auto erase = [&]() -> Result {
+                // Delete saves first so application deletion cannot make planned saves disappear first.
+                for (const auto& save : plan->saves) {
+                    R_TRY(verify());
+                    pbox->NewTransfer("Deleting save " + CleanId(save.save_data_id));
+                    FsSaveDataExtraData extra{};
+                    Result rc = fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra, sizeof(extra),
+                        FsSaveDataSpaceId_User, save.save_data_id);
+                    if (R_SUCCEEDED(rc)) {
+                        const auto& attr = extra.attr;
+                        if (attr.application_id != save.application_id || attr.system_save_data_id ||
+                            attr.save_data_type != save.save_data_type ||
+                            attr.uid.uid[0] != save.uid.uid[0] || attr.uid.uid[1] != save.uid.uid[1] ||
+                            attr.save_data_rank != save.save_data_rank || attr.save_data_index != save.save_data_index) {
+                            rc = CLEAN_MMC_BLOCKED;
+                        } else {
+                            rc = fsDeleteSaveDataFileSystemBySaveDataSpaceId(FsSaveDataSpaceId_User, save.save_data_id);
+                        }
+                    }
+                    record("Save " + CleanId(save.save_data_id), rc);
+                }
+                for (const auto id : plan->applications) {
+                    R_TRY(verify());
+                    pbox->NewTransfer("Deleting game " + CleanId(id));
+                    auto rc = nsDeleteApplicationCompletely(id);
+                    if (R_FAILED(rc)) {
+                        log_result("nsDeleteApplicationCompletely " + CleanId(id) + " FAILED 0x" + CleanId(rc));
+                        bool installed{};
+                        const auto check_rc = nsIsAnyApplicationEntityInstalled(id, &installed);
+                        if (R_SUCCEEDED(check_rc) && !installed) {
+                            // A cloned/archived record can remain even when no content is available.
+                            R_TRY(verify());
+                            rc = ns::DeleteApplicationRecord(id);
+                            log_result("Record-only removal " + CleanId(id) +
+                                (R_SUCCEEDED(rc) ? " OK" : " FAILED 0x" + CleanId(rc)));
+                        } else if (R_FAILED(check_rc)) {
+                            log_result("Content check " + CleanId(id) + " FAILED 0x" + CleanId(check_rc));
+                        }
+                    }
+                    record("Game " + CleanId(id), rc);
+                }
+                return 0;
+            };
+            const auto erase_rc = erase();
+            log_result("Targets: " + std::to_string(succeeded) +
+                " succeeded, " + std::to_string(failed) + " failed");
+            pbox->NewTransfer("Scanning remaining targets...");
+            CleanMmcPlan remaining;
+            const auto scan_rc = ScanCleanMmc(pbox, remaining, plan->emummc);
+            if (R_FAILED(scan_rc)) {
+                log_result("Rescan FAILED 0x" + CleanId(scan_rc) + "; remaining data unknown");
+            } else {
+                log_result("Remaining: " + std::to_string(remaining.applications.size()) +
+                    " game records, " + std::to_string(remaining.saves.size()) + " saves");
+            }
+            if (R_FAILED(erase_rc)) {
+                log_result("Cleaning stopped: environment verification failed 0x" + CleanId(erase_rc));
+            }
+            log_result("Not processed: " + std::to_string(total - completed));
+            return 0;
+        },
+        [title](Result rc) {
+            if (R_FAILED(rc)) {
+                App::PushErrorBox(rc, title + " blocked: verification or target scan failed. Scan again.");
+            }
+        }, false);
+}
+
+void StartCleanMmcFlow(bool emummc) {
+    const std::string target = emummc ? "emuMMC" : "sysMMC";
+    if (!hosversionAtLeast(2, 0, 0)) {
+        App::Push<OptionBox>("Clean " + target + " requires HOS 2.0.0 or newer.", "OK"_i18n);
+        return;
+    }
+    auto plan = std::make_shared<CleanMmcPlan>();
+    App::Push<ProgressBox>(0, "Scan " + target, "", [plan, emummc](auto pbox) -> Result {
+        return ScanCleanMmc(pbox, *plan, emummc);
+    }, [plan, target](Result rc) {
+        if (rc == Result_TransferCancelled) {
+            return;
+        }
+        if (R_FAILED(rc)) {
+            App::PushErrorBox(rc, "Clean " + target + " blocked: scan or storage verification failed.");
+            return;
+        }
+        if (plan->applications.empty() && plan->saves.empty()) {
+            App::Push<OptionBox>("No user games or Account/Device saves found.", "OK"_i18n);
+            return;
+        }
+        App::Push<OptionBox>(
+            "Delete all games, updates/DLC and game saves in " + target + "?\n" +
+                std::to_string(plan->applications.size()) + " games, " +
+                std::to_string(plan->saves.size()) + " saves. This cannot be undone.",
+            "No"_i18n, "Yes"_i18n, 0, [plan](auto choice) {
+                if (choice && *choice == 1) {
+                    RunCleanMmc(plan);
+                }
+            });
+    });
 }
 
 auto InstallToolsUpdateZip(ProgressBox* pbox, const std::string& url, const std::string& version) -> Result {
@@ -247,6 +554,18 @@ constexpr const u8 ICON_WIPE_SYSMMC[]{
     #embed <icons/wipe-sysmmc.png>
 };
 
+constexpr const u8 ICON_SYSMMC_TOOLS[]{
+    #embed <icons/sysmmc-tools.png>
+};
+
+constexpr const u8 ICON_CLEAN_SYSMMC[]{
+    #embed <icons/clean-sysmmc.png>
+};
+
+constexpr const u8 ICON_CLEAN_EMUMMC[]{
+    #embed <icons/clean-emummc.png>
+};
+
 constexpr const u8 ICON_NETWORK[]{
     #embed <icons/network.png>
 };
@@ -261,7 +580,7 @@ MainMenu::MainMenu() : MenuBase{"HATS Tools " HATS_TOOLS_VERSION, MenuFlag_None}
         {"File Browser", "Browse and manage files on SD Card", "icons/file-browser.png"},
         {"Homebrew App Shop", "Download and update homebrew apps", "icons/app-shop.png"},
         {"Game Hub", "Manage installed games and game packages", "icons/game-hub.png"},
-        {"Wipe SYSMMC (OFW/Stock)", "Reset SYSMMC (OFW/Stock) to factory default", "icons/wipe-sysmmc.png"},
+        {"SysMMC Tools", "Clean or factory reset sysMMC", "icons/sysmmc-tools.png"},
         {"Network Tools", "Network, USB, and online tools", "icons/network.png"},
         {"Advanced Options", "Configure application settings including logging", "icons/advanced-options.png"}
     };
@@ -297,6 +616,15 @@ MainMenu::~MainMenu() {
     // Clean up icon textures
     auto* vg = App::GetVg();
     if (vg) {
+        if (m_clean_emummc_icon) {
+            nvgDeleteImage(vg, m_clean_emummc_icon);
+        }
+        if (m_clean_sysmmc_icon) {
+            nvgDeleteImage(vg, m_clean_sysmmc_icon);
+        }
+        if (m_wipe_sysmmc_icon) {
+            nvgDeleteImage(vg, m_wipe_sysmmc_icon);
+        }
         for (auto& item : m_items) {
             if (item.icon_texture) {
                 nvgDeleteImage(vg, item.icon_texture);
@@ -311,6 +639,35 @@ void MainMenu::Update(Controller* controller, TouchInfo* touch) {
         armTicksToNs(armGetSystemTick()) >= m_tools_update_retry_tick) {
         m_tools_update_retry_tick = 0;
         CheckToolsUpdate();
+    }
+
+    if (m_sysmmc_tools_open) {
+        if (controller->GotDown(Button::B)) {
+            m_sysmmc_tools_open = false;
+            return;
+        }
+
+        bool activate = controller->GotDown(Button::A);
+        if (touch->is_clicked && touch->in_range(GetSysmmcToolsTile(false))) {
+            m_sysmmc_wipe_selected = false;
+            activate = true;
+        } else if (touch->is_clicked && touch->in_range(GetSysmmcToolsTile(true))) {
+            m_sysmmc_wipe_selected = true;
+            activate = true;
+        } else if (controller->GotDown(Button::LEFT)) {
+            m_sysmmc_wipe_selected = false;
+        } else if (controller->GotDown(Button::RIGHT)) {
+            m_sysmmc_wipe_selected = true;
+        }
+        if (activate) {
+            m_sysmmc_tools_open = false;
+            if (m_sysmmc_wipe_selected) {
+                StartWipeSysmmcFlow();
+            } else {
+                StartCleanMmcFlow(false);
+            }
+        }
+        return;
     }
 
     if (m_wipe_countdown_active) {
@@ -386,8 +743,9 @@ void MainMenu::Draw(NVGcontext* vg, Theme* theme) {
         }
 
         // Draw icon (matching homebrew style: use full cell size)
-        if (item.icon_texture) {
-            gfx::drawImage(vg, v, item.icon_texture, 5); // 5px corner radius like homebrew
+        const auto texture = i == 7 && m_mmc_status == "EMUMMC" ? m_clean_emummc_icon : item.icon_texture;
+        if (texture) {
+            gfx::drawImage(vg, v, texture, 5); // 5px corner radius like homebrew
         }
 
         // Draw label at bottom (only when selected, like homebrew)
@@ -396,7 +754,9 @@ void MainMenu::Draw(NVGcontext* vg, Theme* theme) {
         }
     });
 
-    if (m_wipe_countdown_active) {
+    if (m_sysmmc_tools_open) {
+        DrawSysmmcTools(vg, theme);
+    } else if (m_wipe_countdown_active) {
         DrawWipeCountdown(vg, theme);
     }
 }
@@ -449,8 +809,8 @@ void MainMenu::OnSelect() {
         case 8: // Network Tools
             App::Push<NetworkMenu>();
             break;
-        case 7: // Wipe SYSMMC
-            StartWipeSysmmcFlow();
+        case 7: // MMC tools
+            OpenMmcTools();
             break;
         case 9: // Advanced Options
             App::Push<SettingsMenu>();
@@ -458,15 +818,22 @@ void MainMenu::OnSelect() {
     }
 }
 
-void MainMenu::StartWipeSysmmcFlow() {
-    if (!hosversionAtLeast(3, 0, 0)) {
-        App::Push<OptionBox>(
-            "Wipe SYSMMC (OFW/Stock) requires HOS 3.0.0 or newer."_i18n,
-            "OK"_i18n
-        );
+void MainMenu::OpenMmcTools() {
+    bool emummc{};
+    const auto rc = IsRunningEmummc(&emummc);
+    if (R_FAILED(rc)) {
+        App::PushErrorBox(rc, "Failed to verify sysMMC/emuMMC status.");
         return;
     }
+    if (emummc) {
+        StartCleanMmcFlow(true);
+        return;
+    }
+    m_sysmmc_wipe_selected = false;
+    m_sysmmc_tools_open = true;
+}
 
+void MainMenu::StartWipeSysmmcFlow() {
     bool is_emummc{};
     const auto rc = IsRunningEmummc(&is_emummc);
     if (R_FAILED(rc)) {
@@ -475,8 +842,13 @@ void MainMenu::StartWipeSysmmcFlow() {
     }
 
     if (is_emummc) {
+        App::Push<OptionBox>("Wipe sysMMC is blocked while running emuMMC.", "OK"_i18n);
+        return;
+    }
+
+    if (!hosversionAtLeast(3, 0, 0)) {
         App::Push<OptionBox>(
-            "Wipe SYSMMC (OFW/Stock) is blocked while running emuMMC.\nBoot SYSMMC CFW first."_i18n,
+            "Wipe SYSMMC (OFW/Stock) requires HOS 3.0.0 or newer."_i18n,
             "OK"_i18n
         );
         return;
@@ -561,6 +933,34 @@ auto MainMenu::GetWipeCountdownSecondsRemaining() const -> s64 {
     return std::max<s64>(0, m_wipe_countdown_seconds - GetElapsedSeconds(m_wipe_countdown_start_tick));
 }
 
+void MainMenu::DrawSysmmcTools(NVGcontext* vg, Theme* theme) {
+    const auto& box = SYSMMC_TOOLS_BOX;
+    const auto center_x = box.x + box.w / 2.f;
+    const auto text = theme->GetColour(ThemeEntryID_TEXT);
+    gfx::dimBackground(vg);
+    gfx::drawRect(vg, box, theme->GetColour(ThemeEntryID_POPUP), 5);
+    gfx::drawText(vg, center_x, box.y + 25.f, 26.f, text, "SysMMC Tools", NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
+
+    for (int i = 0; i < 2; i++) {
+        const bool wipe = i == 1;
+        const auto tile = GetSysmmcToolsTile(wipe);
+        const auto x = tile.x + tile.w / 2.f;
+        const auto texture = wipe ? m_wipe_sysmmc_icon : m_clean_sysmmc_icon;
+        if (wipe == m_sysmmc_wipe_selected) {
+            gfx::drawRectOutline(vg, theme, 4.f, tile);
+        }
+        if (texture) {
+            gfx::drawImage(vg, tile, texture, 5);
+        }
+        gfx::drawText(vg, x, box.y + 229.f, 22.f, text,
+            wipe ? "Wipe sysMMC" : "Clean sysMMC", NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
+        gfx::drawText(vg, x, box.y + 258.f, 18.f, text,
+            wipe ? "Factory reset" : "Remove games and saves", NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
+    }
+    gfx::drawText(vg, center_x, box.y + 310.f, 18.f, theme->GetColour(ThemeEntryID_TEXT_INFO),
+        "A Select    B Back", NVG_ALIGN_CENTER | NVG_ALIGN_TOP);
+}
+
 void MainMenu::DrawWipeCountdown(NVGcontext* vg, Theme* theme) {
     const Vec4 box{
         (SCREEN_WIDTH / 2.f) - 385.f,
@@ -603,6 +1003,21 @@ void MainMenu::RefreshVersionInfo() {
         m_mmc_status = is_emummc ? "EMUMMC" : "SYSMMC";
     }
 
+    auto& wipe = m_items[7];
+    if (m_mmc_status == "EMUMMC") {
+        wipe.label = "Clean emuMMC";
+        wipe.description = "Delete all user games and saves from emuMMC";
+        wipe.icon_path = "icons/clean-emummc.png";
+    } else if (m_mmc_status == "SYSMMC") {
+        wipe.label = "SysMMC Tools";
+        wipe.description = "Clean or factory reset sysMMC";
+        wipe.icon_path = "icons/sysmmc-tools.png";
+    } else {
+        wipe.label = "Wipe / Clean unavailable";
+        wipe.description = "Unable to verify sysMMC/emuMMC; action blocked";
+        wipe.icon_path = "icons/sysmmc-tools.png";
+    }
+
     SetTitle(std::string{"HATS Tools " HATS_TOOLS_VERSION " - "} + m_mmc_status);
 
     m_is_erista = sphaira::hats::isErista();
@@ -641,7 +1056,10 @@ void MainMenu::LoadIcons() {
     success &= load_icon(ICON_FILE_BROWSER, sizeof(ICON_FILE_BROWSER), m_items[4].icon_texture);
     success &= load_icon(ICON_APP_SHOP, sizeof(ICON_APP_SHOP), m_items[5].icon_texture);
     success &= load_icon(ICON_GAME_HUB, sizeof(ICON_GAME_HUB), m_items[6].icon_texture);
-    success &= load_icon(ICON_WIPE_SYSMMC, sizeof(ICON_WIPE_SYSMMC), m_items[7].icon_texture);
+    success &= load_icon(ICON_SYSMMC_TOOLS, sizeof(ICON_SYSMMC_TOOLS), m_items[7].icon_texture);
+    success &= load_icon(ICON_CLEAN_SYSMMC, sizeof(ICON_CLEAN_SYSMMC), m_clean_sysmmc_icon);
+    success &= load_icon(ICON_WIPE_SYSMMC, sizeof(ICON_WIPE_SYSMMC), m_wipe_sysmmc_icon);
+    success &= load_icon(ICON_CLEAN_EMUMMC, sizeof(ICON_CLEAN_EMUMMC), m_clean_emummc_icon);
     success &= load_icon(ICON_NETWORK, sizeof(ICON_NETWORK), m_items[8].icon_texture);
     success &= load_icon(ICON_ADVANCED, sizeof(ICON_ADVANCED), m_items[9].icon_texture);
 

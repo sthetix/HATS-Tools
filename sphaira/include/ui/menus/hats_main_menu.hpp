@@ -32,6 +32,8 @@ private:
     void LoadIcons();
     void CheckToolsUpdate();
     void ScheduleToolsUpdateRetry();
+    void OpenMmcTools();
+    void DrawSysmmcTools(NVGcontext* vg, Theme* theme);
     void StartWipeSysmmcFlow();
     void StartWipeCountdown();
     void CancelWipeCountdown();
@@ -53,6 +55,11 @@ private:
     std::string m_atmosphere_version;
     std::string m_mmc_status;
     bool m_is_erista{true};
+    int m_clean_emummc_icon{};
+    int m_clean_sysmmc_icon{};
+    int m_wipe_sysmmc_icon{};
+    bool m_sysmmc_tools_open{};
+    bool m_sysmmc_wipe_selected{};
 
     bool m_wipe_countdown_active{false};
     bool m_wipe_in_progress{false};
