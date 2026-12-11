@@ -264,11 +264,11 @@ void DevoptabForm::SetupButtons(bool type_change) {
         ini_puts(m_config.name.c_str(), "fs_hidden", m_config.fs_hidden ? "true" : "false", ini_path);
         ini_puts(m_config.name.c_str(), "dump_hidden", m_config.dump_hidden ? "true" : "false", ini_path);
 
-        App::Notify("Mount entry saved. Restart Sphaira to apply changes."_i18n);
+        App::Notify("Mount entry saved. Restart HATS Tools to apply changes."_i18n);
 
         this->SetPop();
     },  "Saves the mount entry.\n\n"
-        "NOTE: You must restart Sphaira for changes to take effect!"_i18n);
+        "NOTE: You must restart HATS Tools for changes to take effect!"_i18n);
 
     // ensure that all fields are valid.
     callback->Depends([this](){
@@ -288,7 +288,7 @@ void DisplayDevoptabSideBar() {
     options->Add<SidebarEntryCallback>("Create New Entry"_i18n, [](){
         App::Push<DevoptabForm>();
     }, "Creates a new mount option.\n\n"
-        "NOTE: You must restart Sphaira for changes to take effect!"_i18n);
+        "NOTE: You must restart HATS Tools for changes to take effect!"_i18n);
 
     options->Add<SidebarEntryCallback>("Modify Existing Entry"_i18n, [](){
         PopupList::Items items;
@@ -313,7 +313,7 @@ void DisplayDevoptabSideBar() {
             App::Push<DevoptabForm>(entry.type.type, entry.config);
         });
     },  "Modify an existing mount option.\n\n"
-        "NOTE: You must restart Sphaira for changes to take effect!"_i18n);
+        "NOTE: You must restart HATS Tools for changes to take effect!"_i18n);
 
     options->Add<SidebarEntryCallback>("Delete Existing Entry"_i18n, [](){
         PopupList::Items items;
@@ -339,7 +339,7 @@ void DisplayDevoptabSideBar() {
             ini_puts(entry.config.name.c_str(), nullptr, nullptr, ini_path);
         });
     },  "Delete an existing mount option.\n\n"
-        "NOTE: You must restart Sphaira for changes to take effect!"_i18n);
+        "NOTE: You must restart HATS Tools for changes to take effect!"_i18n);
 }
 
 } // namespace sphaira::devoptab

@@ -1834,7 +1834,7 @@ App::App(const char* argv0) {
     }
 
     if (App::GetLogEnable()) {
-        App::Notify("Warning! Logs are enabled, Sphaira will run slowly!"_i18n);
+        App::Notify("Warning! Logs are enabled, HATS Tools will run slowly!"_i18n);
     }
 
 #ifdef USE_NVJPG
@@ -2064,7 +2064,7 @@ void App::DisplayAdvancedOptions(bool left_side) {
     options->Add<ui::SidebarEntryBool>("Replace hbmenu on exit"_i18n, App::GetReplaceHbmenuEnable(), [](bool& enable){
         App::SetReplaceHbmenuEnable(enable);
     },  i18n::get("hbmenu_replace_info",
-            "When enabled, it replaces /hbmenu.nro with Sphaira, creating a backup of hbmenu to /switch/hbmenu.nro\n\n"
+            "When enabled, it replaces /hbmenu.nro with HATS Tools, creating a backup of hbmenu to /switch/hbmenu.nro\n\n"
             "Disabling will give you the option to restore hbmenu."));
 
     options->Add<ui::SidebarEntryCallback>("Add / modify mounts"_i18n, [](){
@@ -2072,7 +2072,7 @@ void App::DisplayAdvancedOptions(bool left_side) {
     },  i18n::get("mount_options_info",
             "Create, modify, delete network mounts (HTTP, FTP, SFTP, SMB, NFS).\n"
             "Mount options only require a URL and Name be set, with other fields being optional, such as port, user, pass etc.\n\n"
-            "Any changes made will require restarting Sphaira to take effect."));
+            "Any changes made will require restarting HATS Tools to take effect."));
 
     options->Add<ui::SidebarEntryBool>("Boost CPU during transfer"_i18n, App::GetApp()->m_progress_boost_mode,
         i18n::get("transfer_boost_info",

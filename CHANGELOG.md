@@ -2,9 +2,10 @@
 
 ## 1.8.0 - Erista startup fix and toolchain update
 
-- Build with the current libnx and R-YaTian `iosupport` newlib on top of the official devkitA64 image, matching upstream sphaira.
+- Build with the current libnx and R-YaTian `iosupport` newlib on top of the official devkitA64 image.
 - Update libnxtc for the NACP `lang_data` layout and decompress HOS 21 compressed title data.
 - Remove the Erista boost workaround; the updated toolchain fixes the startup crash while keeping CPU boost enabled.
+- Public notifications and dialogs now say HATS Tools instead of the upstream project name.
 
 ## 1.8.0 - MTP and XCI improvements
 

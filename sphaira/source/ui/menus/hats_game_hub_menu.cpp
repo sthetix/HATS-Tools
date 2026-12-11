@@ -70,7 +70,7 @@ void GameHubMenu::Draw(NVGcontext* vg, Theme* theme) {
     gfx::drawTextArgs(vg, 80.f, GetY() + 18.f, 18.f,
         NVG_ALIGN_LEFT | NVG_ALIGN_TOP,
         theme->GetColour(ThemeEntryID_TEXT_INFO),
-        "Game tools grouped from Sphaira and HATS Tools.");
+        "Game tools grouped from HATS Tools.");
 
     m_list->Draw(vg, theme, m_items.size(), [this](auto* vg, auto* theme, auto& v, auto i) {
         const auto& [x, y, w, h] = v;

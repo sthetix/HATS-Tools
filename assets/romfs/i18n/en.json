@@ -71,7 +71,7 @@
   "Installing Forwarder": "Installing Forwarder",
   "Failed to install forwarder": "Failed to install forwarder",
   "Installed!": "Installed!",
-  "Warning! Logs are enabled, HATS-tools will run slowly!": "Warning! Logs are enabled, HATS-tools will run slowly!",
+  "Warning! Logs are enabled, HATS Tools will run slowly!": "Warning! Logs are enabled, HATS Tools will run slowly!",
   "Audio disabled due to suspended game": "Audio disabled due to suspended game",
   "Theme Options": "Theme Options",
   "Select Theme": "Select Theme",
@@ -113,14 +113,14 @@
   ],
   "Replace hbmenu on exit": "Replace hbmenu on exit",
   "hbmenu_replace_info": [
-    "When enabled, it replaces /hbmenu.nro with HATS-tools, creating a backup of hbmenu to /switch/hbmenu.nro\n",
+    "When enabled, it replaces /hbmenu.nro with HATS Tools, creating a backup of hbmenu to /switch/hbmenu.nro\n",
     "Disabling will give you the option to restore hbmenu."
   ],
   "Add / modify mounts": "Add / modify mounts",
   "mount_options_info": [
     "Create, modify, delete network mounts (HTTP, FTP, SFTP, SMB, NFS).",
     "Mount options only require a URL and Name be set, with other fields being optional, such as port, user, pass etc.\n",
-    "Any changes made will require restarting HATS-tools to take effect."
+    "Any changes made will require restarting HATS Tools to take effect."
   ],
   "Boost CPU during transfer": "Boost CPU during transfer",
   "transfer_boost_info": [
@@ -961,30 +961,30 @@
     "a export option for games and saves."
   ],
   "Save": "Save",
-  "Mount entry saved. Restart HATS-Tools to apply changes.": "Mount entry saved. Restart HATS-Tools to apply changes.",
-  "Saves the mount entry.\n\nNOTE: You must restart HATS-Tools for changes to take effect!": [
+  "Mount entry saved. Restart HATS Tools to apply changes.": "Mount entry saved. Restart HATS Tools to apply changes.",
+  "Saves the mount entry.\n\nNOTE: You must restart HATS Tools for changes to take effect!": [
     "Saves the mount entry.\n",
-    "NOTE: You must restart HATS-Tools for changes to take effect!"
+    "NOTE: You must restart HATS Tools for changes to take effect!"
   ],
   "Name and URL must be set!": "Name and URL must be set!",
   "Devoptab Options": "Devoptab Options",
   "Create New Entry": "Create New Entry",
-  "Creates a new mount option.\n\nNOTE: You must restart HATS-Tools for changes to take effect!": [
+  "Creates a new mount option.\n\nNOTE: You must restart HATS Tools for changes to take effect!": [
     "Creates a new mount option.\n",
-    "NOTE: You must restart HATS-Tools for changes to take effect!"
+    "NOTE: You must restart HATS Tools for changes to take effect!"
   ],
   "Modify Existing Entry": "Modify Existing Entry",
   "No mount entries found.": "No mount entries found.",
   "Modify Entry": "Modify Entry",
-  "Modify an existing mount option.\n\nNOTE: You must restart HATS-Tools for changes to take effect!": [
+  "Modify an existing mount option.\n\nNOTE: You must restart HATS Tools for changes to take effect!": [
     "Modify an existing mount option.\n",
-    "NOTE: You must restart HATS-Tools for changes to take effect!"
+    "NOTE: You must restart HATS Tools for changes to take effect!"
   ],
   "Delete Existing Entry": "Delete Existing Entry",
   "Delete Entry": "Delete Entry",
-  "Delete an existing mount option.\n\nNOTE: You must restart HATS-Tools for changes to take effect!": [
+  "Delete an existing mount option.\n\nNOTE: You must restart HATS Tools for changes to take effect!": [
     "Delete an existing mount option.\n",
-    "NOTE: You must restart HATS-Tools for changes to take effect!"
+    "NOTE: You must restart HATS Tools for changes to take effect!"
   ],
   "Section #": "Section #",
   "Cheats": "Cheats",
