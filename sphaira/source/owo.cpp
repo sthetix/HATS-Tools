@@ -16,6 +16,7 @@
 #include "yati/nx/keys.hpp"
 #include "yati/nx/crypto.hpp"
 
+#include "title_info.hpp"
 #include "owo.hpp"
 #include "defines.hpp"
 #include "app.hpp"
@@ -989,6 +990,7 @@ auto install_forwader_internal(ui::ProgressBox* pbox, OwoConfig& config, NcmStor
 
         // force flush.
         ns::InvalidateApplicationControlCache(tid);
+        title::Invalidate(tid);
     }
 
     R_SUCCEED();

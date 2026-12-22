@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.1 - Install reliability
+
+- Install no longer reports a failure after the title is already installed.
+- Installs keep working when the microSD card is not available.
+- Title cache refreshes after install, delete, and forwarder creation.
+
 ## 1.8.0 - Erista startup fix and toolchain update
 
 - Build with the current libnx and R-YaTian `iosupport` newlib on top of the official devkitA64 image.

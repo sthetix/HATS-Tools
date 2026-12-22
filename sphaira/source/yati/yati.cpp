@@ -18,6 +18,7 @@
 #include "ui/progress_box.hpp"
 #include "ui/menus/game_menu.hpp"
 
+#include "title_info.hpp"
 #include "app.hpp"
 #include "i18n.hpp"
 #include "log.hpp"
@@ -960,8 +961,15 @@ Result Yati::Setup(const ConfigOverride& override) {
     R_TRY(es::Initialize());
 
     for (size_t i = 0; i < std::size(NCM_STORAGE_IDS); i++) {
-        R_TRY(ncmOpenContentMetaDatabase(std::addressof(ncm_db[i]), NCM_STORAGE_IDS[i]));
-        R_TRY(ncmOpenContentStorage(std::addressof(ncm_cs[i]), NCM_STORAGE_IDS[i]));
+        const auto open = [&]() -> Result {
+            R_TRY(ncmOpenContentMetaDatabase(std::addressof(ncm_db[i]), NCM_STORAGE_IDS[i]));
+            return ncmOpenContentStorage(std::addressof(ncm_cs[i]), NCM_STORAGE_IDS[i]);
+        };
+        // the other one is only needed to find what is installed on it.
+        if (const auto rc = open(); R_FAILED(rc)) {
+            R_UNLESS(NCM_STORAGE_IDS[i] != storage_id, rc);
+            log_write("storage %u is not available: 0x%X\n", NCM_STORAGE_IDS[i], rc);
+        }
     }
 
     cs = ncm_cs[config.sd_card_install];
@@ -1326,6 +1334,10 @@ Result Yati::RemoveInstalledNcas(const CnmtCollection& cnmt) {
         auto& cs = ncm_cs[i];
         auto& db = ncm_db[i];
 
+        if (!serviceIsActive(&cs.s) || !serviceIsActive(&db.s)) {
+            continue;
+        }
+
         std::vector<NcmContentMetaKey> keys(1);
         R_TRY(ncmContentMetaDatabaseList(std::addressof(db), std::addressof(db_list_total), std::addressof(db_list_count), keys.data(), keys.size(), static_cast<NcmContentMetaType>(cnmt.key.type), app_id, id_min, id_max, NcmContentInstallType_Full));
 
@@ -1416,11 +1428,18 @@ Result Yati::RegisterNcasAndPushRecord(const CnmtCollection& cnmt, u32 latest_ve
     pbox->NewTransfer("Pushing application record"_i18n);
 
     R_TRY(ns::PushApplicationRecord(app_id, std::addressof(content_storage_record), 1));
-    if (hosversionAtLeast(6,0,0)) {
-        R_TRY(avmInitialize());
-        ON_SCOPE_EXIT(avmExit());
+    // ns keeps the control data (nacp and icon) of a title cached, so drop it
+    // for the home menu to show the one just installed, and so does sphaira.
+    if (const auto rc = ns::InvalidateApplicationControlCache(app_id); R_FAILED(rc)) {
+        log_write("failed to invalidate the control cache: 0x%X\n", rc);
+    }
+    title::Invalidate(app_id);
 
-        R_TRY(avmPushLaunchVersion(app_id, latest_version_num));
+    if (hosversionAtLeast(6,0,0)) {
+        // the title is installed by now, with or without it.
+        if (const auto rc = ns::PushLaunchVersion(app_id, latest_version_num); R_FAILED(rc)) {
+            log_write("failed to push the launch version: 0x%X\n", rc);
+        }
     }
     log_write("pushed\n");
 

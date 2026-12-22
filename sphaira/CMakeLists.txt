@@ -32,7 +32,7 @@ option(ENABLE_DEVOPTAB_SFTP "" OFF)
 # MAJOR: incompatible changes
 # MINOR: new features (backwards compatible)
 # PATCH: bug fixes (backwards compatible)
-set(HATS_TOOLS_VERSION "1.8.0")
+set(HATS_TOOLS_VERSION "1.8.1")
 set(sphaira_VERSION ${HATS_TOOLS_VERSION})
 
 project(hats-tools
