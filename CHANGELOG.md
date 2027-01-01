@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.2 - Firmware installer hardening
+
+- Firmware installation now always installs the exFAT variant and rejects packages without valid exFAT support.
+- The Home button is blocked during firmware installation and restored when the installation ends or fails.
+- Firmware installation works in Applet Mode by falling back to HID debug Home button deactivation when applet Home button blocking is unavailable.
+
 ## 1.8.1 - Install reliability
 
 - Install no longer reports a failure after the title is already installed.

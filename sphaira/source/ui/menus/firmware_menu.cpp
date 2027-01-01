@@ -75,14 +75,47 @@ Result ValidateFirmware(FirmwareValidation* out, const fs::FsPath& path) {
     return out->validation.result;
 }
 
-Result InstallValidatedFirmware(ProgressBox* pbox, bool use_exfat, const fs::FsPath& path) {
+Result InstallValidatedFirmware(ProgressBox* pbox, const fs::FsPath& path) {
     Result rc = amssuInitialize();
     if (R_FAILED(rc)) return rc;
     ON_SCOPE_EXIT(amssuExit());
 
+    bool applet_home_blocked = false;
+    bool hiddbg_home_blocked = false;
+
+    if (App::IsApplication()) {
+        rc = appletBeginBlockingHomeButtonShortAndLongPressed(0);
+        if (R_FAILED(rc)) {
+            log_write("firmware: failed to block home button: 0x%X\n", rc);
+            return rc;
+        }
+        applet_home_blocked = true;
+    } else {
+        rc = hiddbgInitialize();
+        if (R_FAILED(rc)) {
+            log_write("firmware: hiddbg initialize failed: 0x%X\n", rc);
+            return rc;
+        }
+        rc = hiddbgDeactivateHomeButton();
+        if (R_FAILED(rc)) {
+            log_write("firmware: failed to deactivate home button: 0x%X\n", rc);
+            hiddbgExit();
+            return rc;
+        }
+        hiddbg_home_blocked = true;
+    }
+    ON_SCOPE_EXIT(
+        if (applet_home_blocked) {
+            appletEndBlockingHomeButtonShortAndLongPressed();
+        }
+        if (hiddbg_home_blocked) {
+            hiddbgExit();
+        }
+    );
+
     const auto service_path = BuildFirmwareServicePath(path);
     pbox->NewTransfer("Setting up system update...");
-    R_TRY(amssuSetupUpdate(nullptr, UPDATE_TASK_BUFFER_SIZE, service_path.c_str(), use_exfat));
+    R_TRY(amssuSetupUpdate(nullptr, UPDATE_TASK_BUFFER_SIZE, service_path.c_str(), true));
 
     AsyncResult prepare{};
     R_TRY(amssuRequestPrepareUpdate(&prepare));
@@ -918,8 +951,14 @@ void FirmwareMenu::PromptInstallFirmware(const std::string& display_name, const 
             }
 
             const auto version = FormatFirmwareVersion(validation->info.version);
-            const bool use_exfat = validation->info.exfat_supported &&
-                                   R_SUCCEEDED(validation->validation.exfat_result);
+            if (!validation->info.exfat_supported) {
+                App::Push<ErrorBox>(0x1, "This firmware does not support exFAT");
+                return;
+            }
+            if (R_FAILED(validation->validation.exfat_result)) {
+                App::Push<ErrorBox>(validation->validation.exfat_result, "exFAT firmware is missing or corrupt");
+                return;
+            }
 
             const auto exit_local_only = [this]() {
                 if (m_local_only) {
@@ -927,7 +966,7 @@ void FirmwareMenu::PromptInstallFirmware(const std::string& display_name, const 
                 }
             };
 
-            const auto show_install_prompt = [this, display_name, path, version, use_exfat]() {
+            const auto show_install_prompt = [this, display_name, path, version]() {
                 std::string message = "Install firmware " + version + " on " + GetFirmwareTargetName() + "?\n\n";
                 if (HasDifferentFuseCount(version)) {
                     message = IsDowngrade(version) ? "WARNING: This is a DOWNGRADE!\n\n" : "WARNING: Firmware fuse count differs!\n\n";
@@ -935,7 +974,7 @@ void FirmwareMenu::PromptInstallFirmware(const std::string& display_name, const 
                     message += "Target: " + version + "\n\n";
                     message += "Install firmware " + version + " on " + GetFirmwareTargetName() + "?\n\n";
                 }
-                message += use_exfat ? "FAT32 + exFAT support\n" : "FAT32 support only\n";
+                message += "exFAT support\n";
                 message += "Do not power off the console during installation.";
                 App::Push<OptionBox>(message, "Cancel"_i18n, "Install"_i18n, 1,
                     [this, display_name, path](auto op_index) {
@@ -1008,9 +1047,9 @@ void FirmwareMenu::InstallFirmware(const std::string& display_name, const fs::Fs
         [path](auto pbox) -> Result {
             FirmwareValidation validation{};
             R_TRY(ValidateFirmware(&validation, path));
-            const bool use_exfat = validation.info.exfat_supported &&
-                                   R_SUCCEEDED(validation.validation.exfat_result);
-            return InstallValidatedFirmware(pbox, use_exfat, path);
+            R_UNLESS(validation.info.exfat_supported, 0x1);
+            R_TRY(validation.validation.exfat_result);
+            return InstallValidatedFirmware(pbox, path);
         },
         [](Result rc) {
             if (R_FAILED(rc)) {
